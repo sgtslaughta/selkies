@@ -28,24 +28,41 @@ import type { Plugin } from 'vite';
  * it is five seconds after a core that came: a host may have no picture to
  * send, and the dashboard is where the user finds out why.
  *
+ * Where the core took more than three seconds to come, they are asked for one after
+ * another: each connection takes a share of a slow link, and the stream, which
+ * has one, would get a sixth of it.
+ *
  * `reloadOnLostFile` (`page-reload.ts`) counts the scripts held back among the
  * files yet to come, so it watches the new ones as it does the others.
  *
  * The pages carry this function's source, so it uses nothing outside itself.
  */
 function loadAfterPicture(): void {
+    let together = Infinity;
+    let asked = false;
     const ask = (): void => {
-        for (const held of document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]')) held.rel = 'modulepreload';
-        for (const held of document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')) {
-            const script = document.createElement('script');
-            script.type = 'module';
-            script.crossOrigin = held.crossOrigin;
-            script.src = held.src;
-            held.replaceWith(script);
-        }
+        if (asked) return;
+        asked = true;
+        const held = [...document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]'), ...document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')];
+        const next = (): void => {
+            const file = held.shift();
+            if (file instanceof HTMLLinkElement) {
+                file.onload = file.onerror = next;
+                file.rel = 'modulepreload';
+            } else if (file) {
+                const script = document.createElement('script');
+                script.type = 'module';
+                script.crossOrigin = file.crossOrigin;
+                script.src = file.src;
+                script.onload = script.onerror = next;
+                file.replaceWith(script);
+            }
+        };
+        for (let n = Math.min(together, held.length); n > 0; n--) next();
     };
     const settled = ({ type, target }: Event): void => {
         if (!(target instanceof HTMLScriptElement) || !target.matches('[src$="selkies-core.js"]')) return;
+        if (performance.getEntriesByName(target.src).some((core) => core.duration > 3000)) together = 1;
         if (type === 'error') ask();
         else setTimeout(ask, 5000);
     };
